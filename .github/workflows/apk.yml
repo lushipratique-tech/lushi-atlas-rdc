@@ -80,3 +80,9 @@ jobs:
           git add lushi-atlas.apk
           git commit -m "APK Lushi Atlas RDC 1.${{ github.run_number }}"
           git push
+
+      - name: Publier la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.${{ github.run_number }}" lushi-atlas.apk --title "Lushi Atlas RDC 1.${{ github.run_number }}" --notes "APK Lushi Atlas RDC, version 1.${{ github.run_number }}" --latest
