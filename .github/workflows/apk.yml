@@ -1,0 +1,82 @@
+name: Fabriquer APK Lushi Atlas RDC
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['index.html']
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prendre les fichiers du dépôt
+        uses: actions/checkout@v4
+
+      - name: Vérifier que index.html est complet
+        run: |
+          C=$(wc -c < index.html); L=$(wc -l < index.html)
+          echo "index.html : $L lignes, $C octets"
+          if [ "$C" -lt 40000 ]; then echo "index.html semble coupé : envoie le fichier complet."; exit 1; fi
+
+      - name: Installer Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Installer Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Préparer le projet Android
+        run: |
+          VC=$(( ${{ github.run_number }} + 100 ))
+          mkdir -p app/www && cp index.html app/www/index.html && cd app
+          npm init -y > /dev/null
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "Lushi Atlas RDC" com.lushipratique.atlas --web-dir www
+          rm -f capacitor.config.ts
+          echo '{"appId":"com.lushipratique.atlas","appName":"Lushi Atlas RDC","webDir":"www","plugins":{"CapacitorHttp":{"enabled":true}}}' > capacitor.config.json
+          npx cap add android
+          npx cap sync android
+          sed -i "s/versionCode 1$/versionCode $VC/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" android/app/build.gradle
+
+      - name: Construire l'APK
+        run: |
+          cd app/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Signer l'APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          KS_ALIAS: ${{ secrets.KS_ALIAS }}
+        run: |
+          APK=app/android/app/build/outputs/apk/debug/app-debug.apk
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > cle.jks
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+            "$BT/zipalign" -p -f 4 "$APK" aligne.apk
+            "$BT/apksigner" sign --ks cle.jks --ks-pass env:KS_PASS --ks-key-alias "${KS_ALIAS:-kalamu}" --key-pass env:KS_PASS --out lushi-atlas.apk aligne.apk
+            "$BT/apksigner" verify lushi-atlas.apk
+            rm -f cle.jks aligne.apk
+          else
+            echo "Pas de clé (secrets vides) : APK signé avec une clé d'essai."
+            cp "$APK" lushi-atlas.apk
+          fi
+          ls -la lushi-atlas.apk
+
+      - name: Mettre l'APK dans le dépôt
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add lushi-atlas.apk
+          git commit -m "APK Lushi Atlas RDC 1.${{ github.run_number }}"
+          git push
